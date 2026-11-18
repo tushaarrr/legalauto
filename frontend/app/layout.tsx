@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import { AppBar, MobileNav, SideRail } from "@/components/Nav";
@@ -32,10 +33,13 @@ const themeScript = `
 `;
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
+  // Set by middleware.ts. Reading it also makes pages render per request, which a
+  // per-request nonce requires.
+  const nonce = headers().get("x-nonce") ?? undefined;
   return (
     <html lang="en" className={inter.variable}>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: themeScript }} />
       </head>
       <body className="font-sans">
         <MotionProvider>

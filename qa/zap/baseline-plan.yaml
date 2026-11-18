@@ -1,0 +1,28 @@
+# ZAP baseline-equivalent scan for machines without Docker: spider, then passive
+# scan only (no attacks), then a JSON report — the same jobs zap-baseline.py runs.
+# CI uses the official zap-baseline.py image instead (see .github/workflows/qa.yml).
+#
+#   TARGET=http://localhost:3000 START=http://localhost:3000 REPORT=frontend REPORT_DIR=. \
+#     zap.sh -cmd -autorun qa/zap/baseline-plan.yaml
+# For the API, START at /docs: the API has no "/" route, so a spider started there
+# finds nothing and the scan would look clean only because it saw nothing.
+env:
+  contexts:
+    - name: target
+      urls: ["${TARGET}"]
+  parameters:
+    failOnError: true
+    progressToStdout: true
+jobs:
+  - type: spider
+    parameters:
+      url: ${START}
+      maxDuration: 1
+  - type: passiveScan-wait
+    parameters:
+      maxDuration: 5
+  - type: report
+    parameters:
+      template: traditional-json
+      reportDir: ${REPORT_DIR}
+      reportFile: ${REPORT}

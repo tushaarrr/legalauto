@@ -1,0 +1,87 @@
+# Same stages as .github/workflows/qa.yml.
+stages: [test, contract, api, e2e, load, security]
+
+variables:
+  JWT_SECRET: ci-only-secret-at-least-32-bytes-long
+
+.python: &python
+  image: python:3.13
+  before_script:
+    - pip install -r backend/requirements.txt
+
+.stub: &stub
+  - (cd backend && python -m scripts.serve_stub --port 8001 &) && sh qa/wait-for.sh http://localhost:8001/health
+
+backend:
+  <<: *python
+  stage: test
+  script:
+    - cd backend
+    - python -m scripts.test_agents
+    - python -m scripts.test_approve_rescreen
+    - python -m scripts.test_auth
+    - python -m scripts.test_contract_regressions
+    - python -m scripts.test_sql_integrity
+    - python -m scripts.eval_conflicts
+    - python -m scripts.eval_reviewer
+
+contract:
+  <<: *python
+  stage: contract
+  script:
+    - pip install -r backend/requirements-dev.txt
+    - *stub
+    - |
+      cd backend && st run http://localhost:8001/openapi.json -H "Authorization: Bearer $(python -m app.auth approver)" --checks all --max-examples 50 --seed 1
+
+api:
+  <<: *python
+  stage: api
+  script:
+    - apt-get update -qq && apt-get install -y -qq nodejs npm
+    - *stub
+    - npx -y newman@6.2.1 run qa/postman/legalflow.postman_collection.json -e qa/postman/legalflow.postman_environment.json --env-var "jwt_secret=$JWT_SECRET" -r cli,junit,json --reporter-junit-export qa/reports/newman.xml --reporter-json-export qa/reports/newman.json
+  artifacts:
+    when: always
+    paths: [qa/reports/]
+    reports: { junit: qa/reports/newman.xml }
+
+e2e:
+  stage: e2e
+  image: mcr.microsoft.com/playwright:v1.63.0-noble
+  parallel:
+    matrix:
+      - BROWSER: [chromium, firefox, webkit]
+  script:
+    - apt-get update -qq && apt-get install -y -qq python3 python3-venv
+    - python3 -m venv backend/.venv && backend/.venv/bin/pip install -r backend/requirements.txt
+    - cd frontend && npm ci && npx bddgen && npx playwright test --project="$BROWSER-*"
+  artifacts:
+    when: always
+    paths: [frontend/cucumber-report.html, frontend/test-results/]
+
+load:
+  <<: *python
+  stage: load
+  script:
+    - curl -sL https://github.com/grafana/k6/releases/download/v1.4.2/k6-v1.4.2-linux-amd64.tar.gz | tar xz --strip-components=1 -C /usr/local/bin
+    - *stub
+    - TOKEN=$(cd backend && python -m app.auth intake)
+    - mkdir -p qa/reports
+    - for v in 1 10 50; do k6 run -e BASE=http://localhost:8001 -e "TOKEN=$TOKEN" -e VUS=$v -e DURATION=20s --summary-export qa/reports/k6_$v.json qa/k6/conflict_check.js; done
+  artifacts:
+    paths: [qa/reports/]
+
+zap:
+  stage: security
+  image: ghcr.io/zaproxy/zaproxy:stable
+  script:
+    - pip install -r backend/requirements.txt
+    - *stub
+    - mkdir -p /zap/wrk && zap-baseline.py -t http://localhost:8001/openapi.json -J zap-api.json -I
+    # The frontend scan needs the built app; run it where Node is available, or
+    # point -t at a deployed review app.
+    - cp /zap/wrk/zap-api.json . || true
+  artifacts:
+    when: always
+    paths: [zap-api.json]

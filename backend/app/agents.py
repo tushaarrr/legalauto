@@ -30,7 +30,9 @@ from .schema import ConflictResult, CRMRecord, ExtractedRecord
 
 MAX_EXTRACTIONS = 2  # the first pass plus one retry on a reviewer flag
 
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# The lookbehind lets a match start only at the beginning of a run, so a long run
+# with no "@" is scanned once, not once per character (was quadratic: ReDoS).
+_EMAIL = re.compile(r"(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 _PHONE = re.compile(r"\+?\d[\d\s().-]{6,}\d")
 
 

@@ -1,2 +1,6 @@
 # macOS
 .DS_Store
+
+# Generated QA reports
+qa/reports/
+backend/.schemathesis/

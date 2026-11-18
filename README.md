@@ -163,6 +163,7 @@ Open http://localhost:3000, load a synthetic sample (or paste your own), click
 ```bash
 cd backend  && python -m scripts.test_approve_rescreen   # approval gate, no network
 cd backend  && python -m scripts.test_agents             # agents, retry, memory, no network
+cd backend  && python -m scripts.test_auth               # JWT: 401s and 403s
 cd frontend && npm run test:e2e                          # Playwright, browser to CSV
 ```
 
@@ -200,6 +201,48 @@ a throwaway CSV, so it never files test rows into the CRM the dashboard reads.
 Neither needs an `OPENAI_API_KEY`. There is no unit-test framework in the repo on
 purpose: these two cover the paths where a failure is expensive, and a mirror of
 Pydantic's own validation would not.
+
+### QA automation layer
+
+Results and every finding are in [QA_RESULTS.md](QA_RESULTS.md). CI runs all of
+this on each push ([GitHub](.github/workflows/qa.yml), [GitLab](.gitlab-ci.yml)).
+The API needs a JWT, so set `JWT_SECRET` (32+ bytes) first. The HTTP-level tools
+run against `scripts/serve_stub.py`: the real API with the three LLM calls
+replaced by canned answers, so it needs no OpenAI key and costs nothing.
+
+```bash
+export JWT_SECRET=$(python -c "import secrets; print(secrets.token_urlsafe(48))")
+cd backend && python -m scripts.serve_stub --port 8001 &   # stubbed API for the tools below
+
+# Backend: auth, contract regressions, SQL integrity (no server needed)
+python -m scripts.test_auth
+python -m scripts.test_contract_regressions
+python -m scripts.test_sql_integrity              # or: ... data/crm.csv to check the real CRM
+
+# Contract (Schemathesis): pip install -r requirements-dev.txt
+st run http://localhost:8001/openapi.json -H "Authorization: Bearer $(python -m app.auth approver)" --checks all
+
+# API (Postman/Newman): the collection mints its own tokens from jwt_secret
+npx -y newman@6.2.1 run ../qa/postman/legalflow.postman_collection.json \
+  -e ../qa/postman/legalflow.postman_environment.json --env-var "jwt_secret=$JWT_SECRET"
+
+# Load (k6): the deterministic conflict screen only, never the LLM
+k6 run -e BASE=http://localhost:8001 -e "TOKEN=$(python -m app.auth intake)" -e VUS=10 ../qa/k6/conflict_check.js
+
+# UI: Chromium/Firefox/WebKit x mobile 390x844 / desktop 1440x900 (6 projects)
+cd ../frontend && npx playwright install && npm run test:e2e
+npm run test:e2e -- --project=webkit-mobile        # one browser/viewport
+
+# Security (OWASP ZAP baseline): with Docker
+docker run --network host ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t http://localhost:3000
+# ...or without Docker, ZAP's automation framework (same jobs: spider + passive scan)
+TARGET=http://localhost:3000 START=http://localhost:3000 REPORT=frontend REPORT_DIR=. \
+  zap.sh -cmd -autorun "$PWD/../qa/zap/baseline-plan.yaml"
+```
+
+To run the app itself, add `JWT_SECRET` to `backend/.env` and a token to
+`frontend/.env.local` (`NEXT_PUBLIC_API_TOKEN=$(python -m app.auth approver 86400)`).
+Swagger `/docs` is off unless `API_DOCS=1`.
 
 ### Storage / CRM configuration
 

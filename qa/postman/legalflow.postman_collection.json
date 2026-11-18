@@ -1,0 +1,1248 @@
+{
+  "info": {
+    "name": "LegalFlow API",
+    "description": "Every FastAPI endpoint: success paths, bad input, missing fields, auth, status codes and JSON shapes. Run with Newman against scripts/serve_stub.py.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{approver_token}}",
+        "type": "string"
+      }
+    ]
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "const crypto = require('crypto-js');",
+          "// Mint test JWTs from jwt_secret (HS256), so the collection is self-contained.",
+          "const enc = (wa) => crypto.enc.Base64.stringify(wa).replace(/=+$/, '').replace(/\\+/g, '-').replace(/\\//g, '_');",
+          "const sign = (payload, secret) => {",
+          "  const head = enc(crypto.enc.Utf8.parse(JSON.stringify({ alg: 'HS256', typ: 'JWT' })));",
+          "  const body = enc(crypto.enc.Utf8.parse(JSON.stringify(payload)));",
+          "  return `${head}.${body}.${enc(crypto.HmacSHA256(`${head}.${body}`, secret))}`;",
+          "};",
+          "const now = Math.floor(Date.now() / 1000);",
+          "const s = pm.environment.get('jwt_secret');",
+          "pm.variables.set('approver_token', sign({ sub: 'newman', role: 'approver', iat: now, exp: now + 600 }, s));",
+          "pm.variables.set('intake_token', sign({ sub: 'newman', role: 'intake', iat: now, exp: now + 600 }, s));",
+          "pm.variables.set('expired_token', sign({ sub: 'newman', role: 'approver', iat: now - 120, exp: now - 60 }, s));",
+          "pm.variables.set('badsig_token', sign({ sub: 'newman', role: 'approver', iat: now, exp: now + 600 }, s + '-wrong'));"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "processed",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "Health & schema",
+      "item": [
+        {
+          "name": "GET /health",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/health",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "health"
+              ]
+            },
+            "header": [],
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('body', () => pm.expect(pm.response.json()).to.eql({ status: 'ok' }));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /openapi.json lists every route",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/openapi.json",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "openapi.json"
+              ]
+            },
+            "header": [],
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('all routes documented', () => pm.expect(Object.keys(pm.response.json().paths)).to.include.members(",
+                  "  ['/health', '/stats', '/process', '/conflicts/check', '/approve', '/ask']));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Auth",
+      "item": [
+        {
+          "name": "No token -> 401",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/conflicts/check",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "conflicts",
+                "check"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "noauth"
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client_name\": \"Newman Fresh Person\",\n  \"opposing_party\": \"Unrelated Holdings LLC\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('WWW-Authenticate: Bearer', () => pm.expect(pm.response.headers.get('WWW-Authenticate')).to.eql('Bearer'));",
+                  "pm.test('detail', () => pm.expect(pm.response.json().detail).to.eql('Missing bearer token.'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Expired token -> 401",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/conflicts/check",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "conflicts",
+                "check"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{expired_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client_name\": \"Newman Fresh Person\",\n  \"opposing_party\": \"Unrelated Holdings LLC\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('WWW-Authenticate: Bearer', () => pm.expect(pm.response.headers.get('WWW-Authenticate')).to.eql('Bearer'));",
+                  "pm.test('detail', () => pm.expect(pm.response.json().detail).to.eql('Token expired.'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Wrong signature -> 401",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/conflicts/check",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "conflicts",
+                "check"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{badsig_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client_name\": \"Newman Fresh Person\",\n  \"opposing_party\": \"Unrelated Holdings LLC\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('WWW-Authenticate: Bearer', () => pm.expect(pm.response.headers.get('WWW-Authenticate')).to.eql('Bearer'));",
+                  "pm.test('detail', () => pm.expect(pm.response.json().detail).to.eql('Invalid token.'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Intake role on /approve -> 403",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/approve",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "approve"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{intake_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"intake_id\": \"LF-newman403\",\n  \"received_at\": \"2026-01-01\",\n  \"draft_reply\": \"\",\n  \"matter_type\": \"Other\",\n  \"matter_type_confidence\": \"low\",\n  \"summary\": \"x\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 403', () => pm.response.to.have.status(403));",
+                  "pm.test('detail names the role', () => pm.expect(pm.response.json().detail).to.include('intake'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "No token on /stats -> 401",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/stats",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "stats"
+              ]
+            },
+            "header": [],
+            "auth": {
+              "type": "noauth"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 401', () => pm.response.to.have.status(401));",
+                  "pm.test('WWW-Authenticate: Bearer', () => pm.expect(pm.response.headers.get('WWW-Authenticate')).to.eql('Bearer'));",
+                  "pm.test('detail', () => pm.expect(pm.response.json().detail).to.eql('Missing bearer token.'));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Conflict check",
+      "item": [
+        {
+          "name": "Fresh names -> CLEAR",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/conflicts/check",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "conflicts",
+                "check"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{intake_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client_name\": \"Newman Fresh Person\",\n  \"opposing_party\": \"Unrelated Holdings LLC\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('ConflictResult shape', () => {",
+                  "  pm.expect(j).to.have.all.keys('status', 'matches', 'returning_client_matters', 'checked_against', 'limitations');",
+                  "  pm.expect(j.status).to.be.oneOf(['CLEAR', 'POTENTIAL', 'CONFLICT']);",
+                  "  pm.expect(j.checked_against).to.be.a('number');",
+                  "});",
+                  "pm.test('CLEAR', () => pm.expect(j.status).to.eql('CLEAR'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Former client as opposing party -> CONFLICT",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/conflicts/check",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "conflicts",
+                "check"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{intake_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client_name\": \"Newman Client\",\n  \"opposing_party\": \"Omar Ferreira\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('ConflictResult shape', () => {",
+                  "  pm.expect(j).to.have.all.keys('status', 'matches', 'returning_client_matters', 'checked_against', 'limitations');",
+                  "  pm.expect(j.status).to.be.oneOf(['CLEAR', 'POTENTIAL', 'CONFLICT']);",
+                  "  pm.expect(j.checked_against).to.be.a('number');",
+                  "});",
+                  "pm.test('CONFLICT on M-0001', () => {",
+                  "  pm.expect(j.status).to.eql('CONFLICT');",
+                  "  pm.expect(j.matches[0].matter_id).to.eql('M-0001');",
+                  "  pm.expect(j.matches[0].kind).to.eql('opposing_party_is_former_client');",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing opposing party -> limitation stated",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/conflicts/check",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "conflicts",
+                "check"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{intake_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client_name\": \"Newman Client\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('ConflictResult shape', () => {",
+                  "  pm.expect(j).to.have.all.keys('status', 'matches', 'returning_client_matters', 'checked_against', 'limitations');",
+                  "  pm.expect(j.status).to.be.oneOf(['CLEAR', 'POTENTIAL', 'CONFLICT']);",
+                  "  pm.expect(j.checked_against).to.be.a('number');",
+                  "});",
+                  "pm.test('one-sided limitation', () => pm.expect(j.limitations).to.not.be.empty);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Wrong type -> 422",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/conflicts/check",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "conflicts",
+                "check"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{intake_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client_name\": 123\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 422', () => pm.response.to.have.status(422));",
+                  "pm.test('validation detail is a list', () => pm.expect(pm.response.json().detail).to.be.an('array').that.is.not.empty);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Name over 300 chars -> 422",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/conflicts/check",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "conflicts",
+                "check"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{intake_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client_name\": \"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 422', () => pm.response.to.have.status(422));",
+                  "pm.test('validation detail is a list', () => pm.expect(pm.response.json().detail).to.be.an('array').that.is.not.empty);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Malformed JSON -> 422",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/conflicts/check",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "conflicts",
+                "check"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{intake_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{not json"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 422', () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Process",
+      "item": [
+        {
+          "name": "Process intake -> needs_review record",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/process",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "process"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{intake_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"Hello, I need help with a contract dispute.\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json().record;",
+                  "pm.test('record shape', () => {",
+                  "  pm.expect(r).to.include.keys('intake_id', 'received_at', 'status', 'client_name', 'matter_type', 'missing_fields', 'conflict', 'draft_reply', 'review_flags', 'recalled_fields');",
+                  "  pm.expect(r.intake_id).to.match(/^LF-[0-9a-f]{8}$/);",
+                  "});",
+                  "pm.test('not approved: the gate holds', () => pm.expect(r.status).to.eql('needs_review'));",
+                  "pm.test('conflict screened', () => pm.expect(r.conflict.status).to.be.oneOf(['CLEAR', 'POTENTIAL', 'CONFLICT']));",
+                  "pm.collectionVariables.set('processed', JSON.stringify(r));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Blank text -> 422",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/process",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "process"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{intake_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"   \"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 422', () => pm.response.to.have.status(422));",
+                  "pm.test('validation detail is a list', () => pm.expect(pm.response.json().detail).to.be.an('array').that.is.not.empty);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing text field -> 422",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/process",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "process"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{intake_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 422', () => pm.response.to.have.status(422));",
+                  "pm.test('validation detail is a list', () => pm.expect(pm.response.json().detail).to.be.an('array').that.is.not.empty);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Ask",
+      "item": [
+        {
+          "name": "Follow-up uses earlier turns",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/ask",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "ask"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{intake_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"record\": {{processed}},\n  \"history\": [\n    {\"role\": \"user\", \"content\": \"Who is the client?\"},\n    {\"role\": \"assistant\", \"content\": \"Stub Client.\"}\n  ],\n  \"question\": \"What did I just ask?\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('answer shape', () => pm.expect(pm.response.json()).to.have.all.keys('answer'));",
+                  "pm.test('both earlier turns reached the server', () => pm.expect(pm.response.json().answer).to.include('2 earlier turns'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Blank question -> 422",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/ask",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "ask"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{intake_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"record\": {{processed}}, \"question\": \" \"}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 422', () => pm.response.to.have.status(422));",
+                  "pm.test('validation detail is a list', () => pm.expect(pm.response.json().detail).to.be.an('array').that.is.not.empty);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing record -> 422",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/ask",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "ask"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{intake_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"question\": \"Who?\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 422', () => pm.response.to.have.status(422));",
+                  "pm.test('validation detail is a list', () => pm.expect(pm.response.json().detail).to.be.an('array').that.is.not.empty);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Approve",
+      "item": [
+        {
+          "name": "Approve -> saved, status forced to approved",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/approve",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "approve"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{approver_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{{processed}}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('approved', () => pm.expect(j.record.status).to.eql('approved'));",
+                  "pm.test('storage shape', () => {",
+                  "  pm.expect(j.storage).to.include.keys('backend', 'location', 'record_id', 'approved_at', 'already_saved');",
+                  "  pm.expect(j.storage.already_saved).to.eql(false);",
+                  "  pm.expect(j.storage.record_id).to.eql(j.record.intake_id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Re-approve same intake -> already_saved",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/approve",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "approve"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{approver_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{{processed}}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('idempotent', () => pm.expect(pm.response.json().storage.already_saved).to.eql(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Client CLEAR verdict is overruled",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/approve",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "approve"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{approver_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\"intake_id\": \"LF-nm{{$timestamp}}\", \"received_at\": \"2026-01-01\", \"draft_reply\": \"\", \"matter_type\": \"Other\", \"matter_type_confidence\": \"low\", \"summary\": \"x\", \"client_name\": \"Anthony Silva\", \"conflict\": {\"status\": \"CLEAR\", \"checked_against\": 100}}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('server re-screened to CONFLICT', () => pm.expect(pm.response.json().record.conflict.status).to.eql('CONFLICT'));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing required fields -> 422",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/approve",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "approve"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{approver_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"client_name\": \"No Id\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 422', () => pm.response.to.have.status(422));",
+                  "pm.test('validation detail is a list', () => pm.expect(pm.response.json().detail).to.be.an('array').that.is.not.empty);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Wrong type (bool for int) -> 422",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{base_url}}/approve",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "approve"
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{approver_token}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"intake_id\": \"LF-newmanbool\",\n  \"received_at\": \"2026-01-01\",\n  \"draft_reply\": \"\",\n  \"matter_type\": \"Other\",\n  \"matter_type_confidence\": \"low\",\n  \"summary\": \"x\",\n  \"conflict\": {\n    \"status\": \"CLEAR\",\n    \"checked_against\": false\n  }\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 422', () => pm.response.to.have.status(422));",
+                  "pm.test('validation detail is a list', () => pm.expect(pm.response.json().detail).to.be.an('array').that.is.not.empty);"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Stats",
+      "item": [
+        {
+          "name": "Stats -> aggregates",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{base_url}}/stats",
+              "host": [
+                "{{base_url}}"
+              ],
+              "path": [
+                "stats"
+              ]
+            },
+            "header": [],
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{intake_token}}",
+                  "type": "string"
+                }
+              ]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('status 200', () => pm.response.to.have.status(200));",
+                  "const j = pm.response.json();",
+                  "pm.test('stats shape', () => {",
+                  "  pm.expect(j).to.include.keys('empty', 'total_intakes', 'history_size', 'conflict', 'matter_types', 'missing_fields');",
+                  "  pm.expect(j.total_intakes).to.be.at.least(1);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

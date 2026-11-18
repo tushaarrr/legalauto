@@ -1,5 +1,6 @@
 import { defineConfig, devices } from "@playwright/test";
 import { cucumberReporter, defineBddConfig } from "playwright-bdd";
+import { createHmac } from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 
@@ -11,6 +12,27 @@ const BACKEND = "http://localhost:8001";
 const FRONTEND = "http://localhost:3100";
 
 const TEST_CRM = path.join(os.tmpdir(), "legalflow-e2e-crm.csv");
+
+// The API requires a JWT. The suite's backend gets its own secret, and the page
+// gets an approver token signed with it (HS256, same as backend/app/auth.py).
+const JWT_SECRET = "e2e-only-secret-at-least-32-bytes-long";
+const b64url = (s: string | Buffer) => Buffer.from(s).toString("base64url");
+const now = Math.floor(Date.now() / 1000);
+const unsigned = `${b64url(JSON.stringify({ alg: "HS256", typ: "JWT" }))}.${b64url(
+  JSON.stringify({ sub: "e2e", role: "approver", iat: now, exp: now + 6 * 3600 }),
+)}`;
+const API_TOKEN = `${unsigned}.${createHmac("sha256", JWT_SECRET).update(unsigned).digest("base64url")}`;
+
+// Every browser engine at a phone and a desktop size: 3 x 2 = 6 projects.
+const BROWSERS = {
+  chromium: devices["Desktop Chrome"],
+  firefox: devices["Desktop Firefox"],
+  webkit: devices["Desktop Safari"],
+};
+const VIEWPORTS = {
+  mobile: { width: 390, height: 844 },
+  desktop: { width: 1440, height: 900 },
+};
 
 // Gherkin compiles to Playwright specs, so the feature files are a readable
 // surface over this runner rather than a second stack: same workers, same
@@ -32,7 +54,12 @@ export default defineConfig({
     cucumberReporter("html", { outputFile: "cucumber-report.html" }),
   ],
   use: { baseURL: FRONTEND, trace: "on-first-retry" },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: Object.entries(BROWSERS).flatMap(([browser, device]) =>
+    Object.entries(VIEWPORTS).map(([size, viewport]) => ({
+      name: `${browser}-${size}`,
+      use: { ...device, viewport },
+    })),
+  ),
   webServer: [
     {
       // The venv interpreter, so the suite does not depend on an activated shell.
@@ -40,14 +67,14 @@ export default defineConfig({
       cwd: "../backend",
       url: `${BACKEND}/health`,
       // load_dotenv does not override real env vars, so these beat backend/.env.
-      env: { STORAGE_BACKEND: "csv", CRM_CSV_PATH: TEST_CRM },
+      env: { STORAGE_BACKEND: "csv", CRM_CSV_PATH: TEST_CRM, JWT_SECRET },
       reuseExistingServer: false,
       timeout: 60_000,
     },
     {
       command: `npx next dev --port 3100`,
       url: FRONTEND,
-      env: { NEXT_PUBLIC_API_BASE_URL: BACKEND },
+      env: { NEXT_PUBLIC_API_BASE_URL: BACKEND, NEXT_PUBLIC_API_TOKEN: API_TOKEN },
       reuseExistingServer: false,
       timeout: 120_000,
     },

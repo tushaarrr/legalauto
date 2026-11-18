@@ -1,0 +1,123 @@
+name: QA
+
+on: [push, pull_request]
+
+env:
+  # Test-only secret: the stub API and the tokens the tests mint both use it.
+  JWT_SECRET: ci-only-secret-at-least-32-bytes-long
+  PYTHON: "3.13"
+
+jobs:
+  backend:
+    name: Unit, auth, SQL integrity, conflict + reviewer evals
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON }}", cache: pip }
+      - run: pip install -r requirements.txt
+      - run: python -m scripts.test_agents
+      - run: python -m scripts.test_approve_rescreen
+      - run: python -m scripts.test_auth
+      - run: python -m scripts.test_contract_regressions
+      - run: python -m scripts.test_sql_integrity
+      - run: python -m scripts.eval_conflicts   # deterministic, no LLM
+      - run: python -m scripts.eval_reviewer    # deterministic, no LLM
+
+  contract:
+    name: Schemathesis contract tests
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON }}", cache: pip }
+      - run: pip install -r requirements-dev.txt
+      - run: python -m scripts.serve_stub --port 8001 & ../qa/wait-for.sh http://localhost:8001/health
+      - run: |
+          st run http://localhost:8001/openapi.json -H "Authorization: Bearer $(python -m app.auth approver)" --checks all --max-examples 50 --seed 1
+
+  api:
+    name: Postman / Newman
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON }}", cache: pip }
+      - run: pip install -r backend/requirements.txt
+      - run: cd backend && python -m scripts.serve_stub --port 8001 & qa/wait-for.sh http://localhost:8001/health
+      - run: >
+          npx -y newman@6.2.1 run qa/postman/legalflow.postman_collection.json
+          -e qa/postman/legalflow.postman_environment.json
+          --env-var "jwt_secret=$JWT_SECRET"
+          -r cli,junit,json --reporter-junit-export qa/reports/newman.xml --reporter-json-export qa/reports/newman.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: newman-report, path: qa/reports/ }
+
+  e2e:
+    name: Playwright (${{ matrix.browser }}, mobile + desktop)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { browser: [chromium, firefox, webkit] }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON }}" }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      # playwright.config.ts boots the backend from backend/.venv.
+      - run: python -m venv backend/.venv && backend/.venv/bin/pip install -r backend/requirements.txt
+      - run: npm ci && npx playwright install --with-deps ${{ matrix.browser }}
+        working-directory: frontend
+      - run: npx bddgen && npx playwright test --project="${{ matrix.browser }}-*"
+        working-directory: frontend
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: playwright-${{ matrix.browser }}
+          path: |
+            frontend/cucumber-report.html
+            frontend/test-results/
+
+  load:
+    name: k6 load test (conflict screen only)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON }}", cache: pip }
+      - uses: grafana/setup-k6-action@v1
+      - run: pip install -r backend/requirements.txt
+      - run: cd backend && python -m scripts.serve_stub --port 8001 & qa/wait-for.sh http://localhost:8001/health
+      - run: |
+          TOKEN=$(cd backend && python -m app.auth intake)
+          mkdir -p qa/reports
+          for v in 1 10 50; do
+            k6 run -e BASE=http://localhost:8001 -e "TOKEN=$TOKEN" -e VUS=$v -e DURATION=20s \
+              --summary-export qa/reports/k6_$v.json qa/k6/conflict_check.js
+          done
+      - uses: actions/upload-artifact@v4
+        with: { name: k6-summaries, path: qa/reports/ }
+
+  zap:
+    name: OWASP ZAP baseline
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "${{ env.PYTHON }}", cache: pip }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: pip install -r backend/requirements.txt
+      - run: cd backend && python -m scripts.serve_stub --port 8001 & qa/wait-for.sh http://localhost:8001/health
+      - run: |
+          cd frontend && npm ci && npm run build
+          npm start -- --port 3000 & ../qa/wait-for.sh http://localhost:3000
+        env: { NEXT_PUBLIC_API_BASE_URL: "http://localhost:8001" }
+      - uses: zaproxy/action-baseline@v0.14.0
+        with: { target: "http://localhost:3000", artifact_name: zap-frontend, allow_issue_writing: false }
+      - uses: zaproxy/action-baseline@v0.14.0
+        with: { target: "http://localhost:8001/openapi.json", artifact_name: zap-api, allow_issue_writing: false }

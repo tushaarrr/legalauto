@@ -5,10 +5,16 @@ import type { ApproveResponse, ChatTurn, CRMRecord, ProcessResponse, Stats } fro
 export const API_BASE =
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000";
 
+// ponytail: a dev token baked in at build time (mint: python -m app.auth approver).
+// Fine for a local demo; a real deployment gets it from a login / identity provider.
+const AUTH: Record<string, string> = process.env.NEXT_PUBLIC_API_TOKEN
+  ? { Authorization: `Bearer ${process.env.NEXT_PUBLIC_API_TOKEN}` }
+  : {};
+
 async function postJSON<T>(path: string, payload: unknown): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...AUTH },
     body: JSON.stringify(payload),
   });
 
@@ -50,7 +56,7 @@ export function askQuestion(
 
 // Dashboard aggregates, computed from approved records only.
 export async function fetchStats(): Promise<Stats> {
-  const res = await fetch(`${API_BASE}/stats`, { cache: "no-store" });
+  const res = await fetch(`${API_BASE}/stats`, { cache: "no-store", headers: AUTH });
   if (!res.ok) throw new Error(`Could not load stats (${res.status})`);
   return res.json();
 }

@@ -19,7 +19,19 @@ from __future__ import annotations
 
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel as _PydanticModel, ConfigDict, Field
+
+
+class BaseModel(_PydanticModel):
+    # Strict: the API accepts exactly what its OpenAPI contract says. Lax mode let
+    # `false` through as the integer 0 (found by Schemathesis, ST201).
+    model_config = ConfigDict(strict=True)
+
+
+# Request text caps. Unbounded input let one request pin a CPU in the reviewer's
+# regexes (found by Schemathesis as a 10s timeout) and would bill any size to the LLM.
+# The pattern makes "non-blank" part of the contract, so blank input is a 422.
+NonBlank = Field(min_length=1, max_length=20_000, pattern=r"\S")
 
 # Fixed matter-type taxonomy. The model may ONLY classify into this list;
 # anything ambiguous must land in "Other" with low confidence (requirement #2:
@@ -184,7 +196,7 @@ class CRMRecord(ExtractedRecord):
 
 class ChatTurn(BaseModel):
     role: Literal["user", "assistant"]
-    content: str
+    content: str = Field(max_length=20_000)
 
 
 class AskRequest(BaseModel):
@@ -192,12 +204,21 @@ class AskRequest(BaseModel):
     each time, so the server keeps no conversation state before approval."""
 
     record: CRMRecord
-    history: List[ChatTurn] = Field(default_factory=list)
-    question: str
+    history: List[ChatTurn] = Field(default_factory=list, max_length=50)
+    question: str = Field(min_length=1, max_length=2_000, pattern=r"\S")
+
+
+class AskResponse(BaseModel):
+    answer: str
+
+
+class ConflictCheckRequest(BaseModel):
+    client_name: Optional[str] = Field(default=None, max_length=300)
+    opposing_party: Optional[str] = Field(default=None, max_length=300)
 
 
 class ProcessRequest(BaseModel):
-    text: str
+    text: str = NonBlank
 
 
 class ProcessResponse(BaseModel):

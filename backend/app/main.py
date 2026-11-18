@@ -14,18 +14,50 @@ clicked Approve.
 
 from __future__ import annotations
 
-from fastapi import FastAPI, HTTPException
+import os
+
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import agents
+from .auth import require
 from .conflicts import check_conflicts
 from .llm import LLMError, answer_question
 from .memory import recall
-from .schema import AskRequest, ApproveResponse, CRMRecord, ProcessRequest, ProcessResponse
+from .schema import (
+    ApproveResponse, AskRequest, AskResponse, ConflictCheckRequest, ConflictResult,
+    CRMRecord, ProcessRequest, ProcessResponse,
+)
 from .stats import compute_stats
 from .storage import StorageError, save_record
 
-app = FastAPI(title="LegalFlow API", version="0.1.0")
+# Interactive docs are off unless asked for: the Swagger page loads scripts from a
+# CDN without integrity hashes and cannot carry a strict CSP (ZAP 10038, 10020,
+# 90003, 10017). /openapi.json stays public for Schemathesis and Postman.
+_docs = os.environ.get("API_DOCS") == "1"
+app = FastAPI(title="LegalFlow API", version="0.1.0",
+              docs_url="/docs" if _docs else None, redoc_url="/redoc" if _docs else None)
+
+
+@app.middleware("http")
+async def security_headers(request, call_next):
+    """A JSON API serves nothing to render, frame or sniff (ZAP 10021, 10020, 10038)."""
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    if request.url.path not in ("/docs", "/redoc"):
+        response.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+    return response
+
+ANYONE = [Depends(require("intake", "approver"))]
+APPROVER = [Depends(require("approver"))]
+
+
+def _errors(*codes: int) -> dict:
+    """Document the error statuses a route can return, so the OpenAPI contract is true."""
+    text = {400: "Malformed JSON body", 401: "Missing, expired or invalid token", 403: "Wrong role",
+            500: "Server misconfigured", 502: "LLM or CRM call failed"}
+    return {c: {"description": text[c]} for c in sorted({401, 403, 500, *codes})}
 
 # The Next.js review page (Phase 2) calls this API from the browser. Allow any
 # localhost/127.0.0.1 port so the demo still works when Next falls back from a
@@ -44,22 +76,20 @@ def health() -> dict:
     return {"status": "ok"}
 
 
-@app.get("/stats")
+@app.get("/stats", dependencies=ANYONE, responses=_errors())
 def stats() -> dict:
     """Dashboard aggregates, derived only from records a human actually approved."""
     return compute_stats()
 
 
-@app.post("/process", response_model=ProcessResponse)
+@app.post("/process", response_model=ProcessResponse, dependencies=ANYONE, responses=_errors(400, 502))
 def process(req: ProcessRequest) -> ProcessResponse:
     """Turn raw intake text into a reviewable record + draft reply.
 
     The record comes back with status="needs_review". It is NOT stored anywhere;
     persistence happens only after a human approves it (Phase 3).
     """
-    text = (req.text or "").strip()
-    if not text:
-        raise HTTPException(status_code=400, detail="Intake text is required.")
+    text = req.text.strip()  # non-blank and size-capped by the schema (422 otherwise)
 
     try:
         # Extraction -> conflict -> reviewer (one retry on a flag) -> draft.
@@ -72,7 +102,13 @@ def process(req: ProcessRequest) -> ProcessResponse:
     return ProcessResponse(record=record)
 
 
-@app.post("/approve", response_model=ApproveResponse)
+@app.post("/conflicts/check", response_model=ConflictResult, dependencies=ANYONE, responses=_errors(400))
+def conflicts_check(req: ConflictCheckRequest) -> ConflictResult:
+    """Screen two names against the matter history. Deterministic and local: no LLM."""
+    return check_conflicts(req.client_name, req.opposing_party)
+
+
+@app.post("/approve", response_model=ApproveResponse, dependencies=APPROVER, responses=_errors(400, 502))
 def approve(record: CRMRecord) -> ApproveResponse:
     """The approval gate. Persist a human-reviewed record to the CRM.
 
@@ -100,16 +136,14 @@ def approve(record: CRMRecord) -> ApproveResponse:
     return ApproveResponse(record=approved, storage=result)
 
 
-@app.post("/ask")
-def ask(req: AskRequest) -> dict:
+@app.post("/ask", response_model=AskResponse, dependencies=ANYONE, responses=_errors(400, 502))
+def ask(req: AskRequest) -> AskResponse:
     """Answer a follow-up question about a matter, using the session's earlier turns.
 
     Stateless: the page sends the earlier turns back each time, so nothing about
     an unapproved intake is stored. Matter memory is read from approved records only.
     """
-    question = req.question.strip()
-    if not question:
-        raise HTTPException(status_code=400, detail="A question is required.")
+    question = req.question.strip()  # non-blank by the schema
     try:
         answer = answer_question(
             req.record.model_dump(exclude={"draft_reply"}),
@@ -119,4 +153,4 @@ def ask(req: AskRequest) -> dict:
         )
     except LLMError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-    return {"answer": answer}
+    return AskResponse(answer=answer)
