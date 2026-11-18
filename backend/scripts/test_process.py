@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import json
 
-from app.llm import process_intake
+from app.agents import process
 
 # Three hand-picked intakes that stress the guarantees:
 #  1. Complete-ish family matter (should be high confidence, few missing).
@@ -44,7 +44,8 @@ def main() -> None:
         print("=" * 72)
         print(f"SAMPLE: {name}")
         print("-" * 72)
-        record, reply = process_intake(text)
+        record = process(text)
+        reply = record.draft_reply
         print(json.dumps(record.model_dump(), indent=2))
         print("\nDRAFT REPLY:\n")
         print(reply)

@@ -112,7 +112,7 @@ def is_generic_party_reference(name: str | None) -> bool:
         return False
     # Literal placeholders a model reaches for when it has nothing. Checked
     # before tokenizing, since "n/a" would otherwise split into meaningless parts.
-    if name.strip().lower() in {"n/a", "na", "none", "unknown", "tbd", "-", "--", "?", "not specified", "not stated"}:
+    if name.strip().lower() in {"n/a", "na", "none", "null", "unknown", "tbd", "-", "--", "?", "not specified", "not stated"}:
         return True
     tokens = [t for t in re.sub(r"[^\w\s]", " ", name.lower()).split()]
     meaningful = [t for t in tokens if t not in _FILLER]

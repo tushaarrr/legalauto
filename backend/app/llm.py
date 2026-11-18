@@ -9,7 +9,8 @@ schema.py, prompts.py, or main.py.
 Flow for one intake:
     extract_fields()  -> strict JSON, parsed + validated, one stricter retry
     draft_reply()     -> logistics-only confirmation email
-    process_intake()  -> orchestrates both and reconciles missing_fields
+    answer_question() -> follow-up Q&A over one matter (the /ask endpoint)
+The agents in agents.py orchestrate these.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ from openai import OpenAI
 from . import config  # noqa: F401  — imported for its side effect: loads .env
 from .conflicts import is_generic_party_reference
 from .prompts import (
+    ASK_SYSTEM_PROMPT,
     DRAFT_SYSTEM_PROMPT,
     EXTRACTION_RETRY_SUFFIX,
     EXTRACTION_SYSTEM_PROMPT,
@@ -101,19 +103,19 @@ def _extract_once(text: str, system_prompt: str) -> ExtractedRecord:
     return _parse_and_validate(choice.message.content or "")
 
 
-def extract_fields(text: str) -> ExtractedRecord:
+def extract_fields(text: str, feedback: str = "") -> ExtractedRecord:
     """Extract structured fields, retrying ONCE with a stricter instruction.
 
     Requirement #1: parse on failure, retry once stricter, then surface an error.
+    `feedback` carries the reviewer agent's flags on an orchestrator retry.
     """
+    prompt = EXTRACTION_SYSTEM_PROMPT + feedback
     try:
-        return _extract_once(text, EXTRACTION_SYSTEM_PROMPT)
+        return _extract_once(text, prompt)
     except (json.JSONDecodeError, ValueError):
         # One stricter retry before giving up.
         try:
-            return _extract_once(
-                text, EXTRACTION_SYSTEM_PROMPT + EXTRACTION_RETRY_SUFFIX
-            )
+            return _extract_once(text, prompt + EXTRACTION_RETRY_SUFFIX)
         except (json.JSONDecodeError, ValueError) as exc:
             raise LLMError(
                 f"Could not parse a valid structured record after a retry: {exc}"
@@ -163,8 +165,23 @@ def draft_reply(record: ExtractedRecord) -> str:
     return (choice.message.content or "").strip()
 
 
-def process_intake(text: str) -> tuple[ExtractedRecord, str]:
-    """Run the full extract -> reconcile -> draft pipeline for one intake."""
-    record = _reconcile_missing_fields(extract_fields(text))
-    reply = draft_reply(record)
-    return record, reply
+def answer_question(record: dict, memory: list[dict], history: list[dict], question: str) -> str:
+    """Answer a follow-up about one matter, using the earlier turns of the session."""
+    context = (
+        f"CURRENT INTAKE RECORD:\n{json.dumps(record, indent=1)}\n\n"
+        f"EARLIER APPROVED MATTERS FOR THIS CLIENT:\n{json.dumps(memory, indent=1) if memory else '(none)'}"
+    )
+    response = _get_client().chat.completions.create(
+        model=MODEL,
+        max_completion_tokens=500,
+        messages=[
+            {"role": "system", "content": ASK_SYSTEM_PROMPT},
+            {"role": "system", "content": context},
+            *history,
+            {"role": "user", "content": question},
+        ],
+    )
+    choice = response.choices[0]
+    if getattr(choice.message, "refusal", None):
+        raise LLMError(f"The model declined to answer: {choice.message.refusal}")
+    return (choice.message.content or "").strip()

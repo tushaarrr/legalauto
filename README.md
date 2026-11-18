@@ -37,26 +37,28 @@ Save → Copy reply, and save it to docs/demo.gif. -->
 
 ## How it works
 
+```mermaid
+flowchart LR
+    T[Raw intake text] --> P["POST /process"]
+    P --> E["Extraction agent<br/>LLM extract + reconcile<br/>+ matter memory recall"]
+    E --> C["Conflict agent<br/>deterministic screen"]
+    C --> R{"Reviewer agent<br/>values grounded in text?"}
+    R -- "flagged, first pass" --> E
+    R -- "clean, or already retried<br/>(flags stay on record)" --> D["Draft agent<br/>no-advice reply"]
+    D --> H(["needs_review<br/>NOT persisted"])
+    H --> U["Human reviews, edits,<br/>asks follow-ups via /ask"]
+    U -- Approve --> A["POST /approve<br/>re-screen, status=approved"]
+    A --> S[("CRM: CSV / Airtable<br/>= matter memory")]
+    S -. "recall for returning client" .-> E
 ```
- Raw intake text
-       │
-       ▼
-  POST /process ──►  LLM extract (strict JSON, 1 retry)  ─►  reconcile missing fields
-       │                                                          │
-       │            CONFLICT SCREEN vs the firm's matter history ◄─┤
-       │            (deterministic, local, no LLM)                 │
-       │                                                          │
-       │            LLM draft reply (logistics only, no advice) ◄─┘
-       ▼
-  Reviewable record  (status: needs_review, conflict: CLEAR/POTENTIAL/CONFLICT)
-       │                                              — NOT persisted
-       │
-       ▼
-  Human reviews & edits in the UI  ── the approval gate ──►  clicks Approve
-       │
-       ▼
-  POST /approve ──►  status forced to "approved"  ─►  write to CRM (CSV or Airtable)
-```
+
+The orchestrator is a LangGraph `StateGraph` in
+[`backend/app/agents.py`](backend/app/agents.py). It has **no storage node**: it
+ends at `needs_review`, so `/approve` is still the only path that writes. Matter
+memory is the CRM itself. A returning client's email and phone are recalled only
+from records a human approved, so memory obeys the same gate. Conversation memory
+(`/ask`) is stateless: the page sends the earlier turns back each time. Measured
+results are in [RESULTS.md](RESULTS.md).
 
 Two endpoints, split by the approval gate. `/process` only reads and drafts and
 persists nothing; `/approve` is the *only* path that writes to storage.
@@ -160,6 +162,7 @@ Open http://localhost:3000, load a synthetic sample (or paste your own), click
 
 ```bash
 cd backend  && python -m scripts.test_approve_rescreen   # approval gate, no network
+cd backend  && python -m scripts.test_agents             # agents, retry, memory, no network
 cd frontend && npm run test:e2e                          # Playwright, browser to CSV
 ```
 
@@ -327,6 +330,8 @@ separated on 159 cases", not "solved".
 backend/
   app/
     main.py       FastAPI app: /process (read+draft+screen) and /approve (persist)
+    agents.py     LangGraph orchestrator: extraction, conflict, reviewer, draft agents
+    memory.py     matter memory: recall from approved CRM rows
     llm.py        the only module that talks to the LLM provider
     conflicts.py  the only module that screens against the matter history
     prompts.py    the extraction + no-advice draft system prompts
@@ -335,11 +340,14 @@ backend/
   samples/
     intakes.json         18 hand-labeled synthetic intakes
     matter_history.json  100 synthetic past matters (generated, reproducible)
+    repeat_clients.json  returning-client scenarios for the memory eval
   scripts/
     test_process.py         quick 3-intake smoke test
     eval_samples.py         extraction + classification accuracy sweep
     seed_matter_history.py  regenerates the synthetic matter history
     eval_conflicts.py       conflict recall / false-positive sweep
+    eval_reviewer.py        planted extraction errors vs the reviewer agent
+    eval_memory.py          repeat-client questions avoided by matter memory
 frontend/
   app/page.tsx    the single review page (input | record + draft | approve)
   lib/            api client, shared types, dropdown samples

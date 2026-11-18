@@ -53,6 +53,18 @@ Hard rules:
 - Output only the reply text. No preamble, no notes, no markdown."""
 
 
+ASK_SYSTEM_PROMPT = """You answer a law-firm intake reviewer's follow-up questions about ONE matter.
+Use only the record, the client's earlier approved matters, and the earlier turns of this conversation. If the answer is not there, say it is not in the intake.
+You do NOT give legal advice, opinions, or analysis. If asked for one, say a lawyer will need to review it. Answer in one to three plain sentences."""
+
+# Appended to the extraction prompt when the reviewer agent flagged the first pass.
+EXTRACTION_REVIEW_FEEDBACK = """
+
+A reviewer checked your previous extraction of this intake and flagged:
+{flags}
+Re-read the intake. Copy values exactly as written; use null when a value is not stated."""
+
+
 def build_draft_user_prompt(record: dict) -> str:
     """Render the extracted record into the drafter's user turn.
 

@@ -14,15 +14,14 @@ clicked Approve.
 
 from __future__ import annotations
 
-import uuid
-from datetime import datetime, timezone
-
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
+from . import agents
 from .conflicts import check_conflicts
-from .llm import LLMError, process_intake
-from .schema import ApproveResponse, CRMRecord, ProcessRequest, ProcessResponse
+from .llm import LLMError, answer_question
+from .memory import recall
+from .schema import AskRequest, ApproveResponse, CRMRecord, ProcessRequest, ProcessResponse
 from .stats import compute_stats
 from .storage import StorageError, save_record
 
@@ -63,24 +62,13 @@ def process(req: ProcessRequest) -> ProcessResponse:
         raise HTTPException(status_code=400, detail="Intake text is required.")
 
     try:
-        extracted, reply = process_intake(text)
+        # Extraction -> conflict -> reviewer (one retry on a flag) -> draft.
+        # The graph ends awaiting approval; it has no storage step.
+        record = agents.process(text)
     except LLMError as exc:
         # Extraction/draft failed even after the stricter retry, or the model
         # refused. Surface it rather than returning a half-baked record.
         raise HTTPException(status_code=502, detail=str(exc)) from exc
-
-    # Screen against the firm's matter history. This is deterministic and local
-    # (no LLM, no network), so it runs on every intake rather than conditionally.
-    conflict = check_conflicts(extracted.client_name, extracted.opposing_party)
-
-    record = CRMRecord(
-        **extracted.model_dump(),
-        intake_id=f"LF-{uuid.uuid4().hex[:8]}",
-        received_at=datetime.now(timezone.utc).isoformat(),
-        status="needs_review",  # approval gate: nothing is "approved" yet
-        draft_reply=reply,
-        conflict=conflict,
-    )
     return ProcessResponse(record=record)
 
 
@@ -110,3 +98,25 @@ def approve(record: CRMRecord) -> ApproveResponse:
         # being silently dropped. The UI can let the user retry Approve.
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     return ApproveResponse(record=approved, storage=result)
+
+
+@app.post("/ask")
+def ask(req: AskRequest) -> dict:
+    """Answer a follow-up question about a matter, using the session's earlier turns.
+
+    Stateless: the page sends the earlier turns back each time, so nothing about
+    an unapproved intake is stored. Matter memory is read from approved records only.
+    """
+    question = req.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="A question is required.")
+    try:
+        answer = answer_question(
+            req.record.model_dump(exclude={"draft_reply"}),
+            recall(req.record.client_name),
+            [t.model_dump() for t in req.history],
+            question,
+        )
+    except LLMError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {"answer": answer}

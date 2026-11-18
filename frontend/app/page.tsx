@@ -3,9 +3,10 @@
 import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { alertIn, crossFade, pressable, stagger } from "@/components/motion";
-import { approveIntake, processIntake } from "@/lib/api";
+import { approveIntake, askQuestion, processIntake } from "@/lib/api";
 import { SAMPLES } from "@/lib/samples";
 import {
+  ChatTurn,
   ConflictResult,
   CRMRecord,
   MATTER_TYPES,
@@ -40,6 +41,26 @@ export default function ReviewPage() {
 
   const approved = saveResult !== null;
 
+  // Conversation memory for this session only: lives in the page, never stored.
+  const [turns, setTurns] = useState<ChatTurn[]>([]);
+  const [question, setQuestion] = useState("");
+  const [asking, setAsking] = useState(false);
+
+  async function handleAsk(e: React.FormEvent) {
+    e.preventDefault();
+    if (!record || !question.trim()) return;
+    setAsking(true);
+    try {
+      const { answer } = await askQuestion(record, turns, question);
+      setTurns((t) => [...t, { role: "user", content: question }, { role: "assistant", content: answer }]);
+      setQuestion("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not answer.");
+    } finally {
+      setAsking(false);
+    }
+  }
+
   async function handleProcess() {
     if (!intakeText.trim()) return;
     setLoading(true);
@@ -47,6 +68,7 @@ export default function ReviewPage() {
     setSaveResult(null);
     setApproveError(null);
     setRecord(null);
+    setTurns([]);
     try {
       const { record } = await processIntake(intakeText);
       setRecord(record);
@@ -187,6 +209,24 @@ export default function ReviewPage() {
           ) : (
             <>
               <ConflictBanner conflict={record.conflict} />
+
+              {(record.review_flags?.length || record.recalled_fields?.length) ? (
+                <div className="rounded-lg border border-line bg-surface p-4 text-sm text-ink-secondary">
+                  {record.review_flags?.map((f) => (
+                    <p key={f.field + f.reason} className="flex items-start gap-2 text-warn">
+                      <AlertTriangle className="mt-0.5 h-4 w-4" />
+                      Reviewer: check <span className="font-medium">{f.field}</span> — {f.reason}
+                    </p>
+                  ))}
+                  {record.recalled_fields?.length ? (
+                    <p>
+                      Filled from earlier approved matter {record.recalled_from?.join(", ")}:{" "}
+                      <span className="font-medium">{record.recalled_fields.join(", ")}</span>. Confirm
+                      they are still current.
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
 
               <Card title="Extracted record" subtitle="Every field is editable before approval">
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -378,6 +418,30 @@ export default function ReviewPage() {
                   </motion.div>
                 )}
                 </AnimatePresence>
+              </Card>
+
+              <Card title="Ask about this matter" subtitle="Answers use this record, earlier approved matters, and this conversation">
+                {turns.map((t, i) => (
+                  <p key={i} className={`mb-2 text-sm ${t.role === "user" ? "font-medium text-ink-primary" : "text-ink-secondary"}`}>
+                    {t.content}
+                  </p>
+                ))}
+                <form onSubmit={handleAsk} className="flex gap-2">
+                  <input
+                    aria-label="Question"
+                    className="w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm text-ink-primary"
+                    placeholder="e.g. Who is the other side?"
+                    value={question}
+                    onChange={(e) => setQuestion(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    disabled={asking || !question.trim()}
+                    className="cursor-pointer rounded-lg border border-line px-4 py-2 text-sm font-semibold text-ink-primary hover:bg-surface-2 disabled:opacity-40"
+                  >
+                    {asking ? "…" : "Ask"}
+                  </button>
+                </form>
               </Card>
             </>
           )}

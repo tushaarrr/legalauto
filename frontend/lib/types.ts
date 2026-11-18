@@ -51,6 +51,20 @@ export interface CRMRecord {
   received_at: string;
   status: Status;
   draft_reply: string;
+  // Set by the agent graph (backend/app/agents.py).
+  review_flags?: ReviewFlag[];
+  recalled_fields?: string[]; // filled from an earlier approved matter
+  recalled_from?: string[];
+}
+
+export interface ReviewFlag {
+  field: string;
+  reason: string;
+}
+
+export interface ChatTurn {
+  role: "user" | "assistant";
+  content: string;
 }
 
 export interface ProcessResponse {

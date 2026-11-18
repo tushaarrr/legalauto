@@ -155,6 +155,13 @@ class SourceResult(BaseModel):
     query: Optional[str] = None
 
 
+class ReviewFlag(BaseModel):
+    """A likely error the reviewer agent found, with the reason, for the human."""
+
+    field: str
+    reason: str
+
+
 class CRMRecord(ExtractedRecord):
     """Full record as it will be reviewed and (later) written to the CRM.
 
@@ -168,6 +175,25 @@ class CRMRecord(ExtractedRecord):
     status: Literal["needs_review", "approved"] = "needs_review"
     draft_reply: str
     conflict: Optional[ConflictResult] = None
+    # Set by the agent graph (agents.py). Not CRM columns — storage writes a fixed
+    # column list, so these never change the CSV/Airtable shape.
+    review_flags: List[ReviewFlag] = Field(default_factory=list)
+    recalled_fields: List[str] = Field(default_factory=list)  # filled from matter memory
+    recalled_from: List[str] = Field(default_factory=list)  # intake_ids they came from
+
+
+class ChatTurn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str
+
+
+class AskRequest(BaseModel):
+    """A follow-up question about a matter. The page sends the earlier turns back
+    each time, so the server keeps no conversation state before approval."""
+
+    record: CRMRecord
+    history: List[ChatTurn] = Field(default_factory=list)
+    question: str
 
 
 class ProcessRequest(BaseModel):

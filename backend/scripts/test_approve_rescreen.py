@@ -63,6 +63,11 @@ def main() -> None:
     assert out.record.conflict.status == "CLEAR", out.record.conflict.status
     assert out.record.conflict.limitations, "role-shaped party suppressed the limitation"
 
+    # 4. The model has returned the literal string "null" for a missing party.
+    out = approve(_record(intake_id="LF-test0004", client_name="Priya Menon",
+                          opposing_party="null"))
+    assert out.record.conflict.limitations, "'null' was screened as a party"
+
     print("ok — /approve re-screens; client-supplied verdicts are not trusted")
 
 

@@ -1,0 +1,68 @@
+[
+  {
+    "id": "exact_name_both_omitted",
+    "first": "Hello, I'm Tomasz Wierzbicki (tomasz.w@example.com, 312-555-0141). My employer Lakeshore Logistics Inc. in Chicago, Illinois has not paid my overtime since January 2026.",
+    "second": "Hi again, Tomasz Wierzbicki here. A different issue this time: my landlord Harbor Point Rentals in Chicago, Illinois won't return my security deposit.",
+    "expect_recalled": ["client_email", "client_phone"]
+  },
+  {
+    "id": "nickname_both_omitted",
+    "first": "My name is Robert Alvarez, robert.alvarez@example.com, (602) 555-0177. I need help with a contract dispute with Sunbelt Roofing LLC in Phoenix, Arizona.",
+    "second": "Bob Alvarez again. Now I'd like to set up a will for my family. I live in Phoenix, Arizona.",
+    "expect_recalled": ["client_email", "client_phone"]
+  },
+  {
+    "id": "title_both_omitted",
+    "first": "Good morning, this is Hannah Lindqvist (hannah.lindqvist@example.com, 206-555-0119). I'm buying a house in Seattle, Washington from Cascade Ridge Homes and closing is on May 2, 2026.",
+    "second": "Hello, Ms. Hannah Lindqvist writing. My neighbour Peter Osgood is disputing our property line in Seattle, Washington.",
+    "expect_recalled": ["client_email", "client_phone"]
+  },
+  {
+    "id": "email_omitted_new_phone",
+    "first": "Hi, I'm Adaeze Obi, adaeze.obi@example.com, 404-555-0163. My ex-husband Chidi Obi is not following our custody order in Atlanta, Georgia.",
+    "second": "Adaeze Obi here, my new number is 404-555-0188. Chidi Obi has now filed to change child support in Atlanta, Georgia.",
+    "expect_recalled": ["client_email"]
+  },
+  {
+    "id": "phone_omitted",
+    "first": "This is Marco Bellini (marco.bellini@example.com, 617-555-0102). Bayview Auto Group sold me a car with a hidden defect in Boston, Massachusetts.",
+    "second": "Marco Bellini again, marco.bellini@example.com. I was rear-ended by a driver named Sean Murphy in Boston, Massachusetts last week.",
+    "expect_recalled": ["client_phone"]
+  },
+  {
+    "id": "new_email_given_phone_omitted",
+    "first": "Hello, Yuki Tanabe here, yuki.tanabe@example.com, 503-555-0124. I want to review a lease from Rosewood Properties in Portland, Oregon.",
+    "second": "Hi, Yuki Tanabe. Please use my new email yuki.t.work@example.com. My employer Northwind Analytics fired me after I reported a safety issue in Portland, Oregon.",
+    "expect_recalled": ["client_phone"]
+  },
+  {
+    "id": "both_omitted_new_jurisdiction",
+    "first": "I'm Fatima Rahman (fatima.rahman@example.com, 713-555-0156). My business partner Omar Siddiqui breached our agreement in Houston, Texas.",
+    "second": "Fatima Rahman again. My mother passed away and I need help with her estate in Dallas, Texas.",
+    "expect_recalled": ["client_email", "client_phone"]
+  },
+  {
+    "id": "both_omitted_jurisdiction_omitted",
+    "first": "Hi, this is Grace Whitfield, grace.whitfield@example.com, (919) 555-0133. My employer Triangle Health Partners denied my medical leave in Raleigh, North Carolina.",
+    "second": "Grace Whitfield here again. I'd like to set up a prenuptial agreement before my wedding.",
+    "expect_recalled": ["client_email", "client_phone"]
+  },
+  {
+    "id": "control_shared_surname",
+    "first": null,
+    "second": "Hello, I'm Elena Wierzbicki. My landlord Harbor Point Rentals is trying to evict me in Chicago, Illinois.",
+    "expect_recalled": []
+  },
+  {
+    "id": "control_shared_first_name",
+    "first": null,
+    "second": "Robert Kinsley here. I need a will drafted. I'm in Phoenix, Arizona.",
+    "expect_recalled": []
+  },
+  {
+    "id": "control_new_client",
+    "first": null,
+    "second": "Hi, my name is Lucas Moreau. My employer Granite Peak Mining hasn't paid my final wages in Denver, Colorado.",
+    "expect_recalled": []
+  }
+]

@@ -33,7 +33,23 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.llm import LLMError, process_intake
+import app.agents as agents
+from app.agents import process
+from app.llm import LLMError
+
+# Record every reviewer pass (first pass and retry) so flags on real model output
+# can be scored against the hand labels. Eval-only wrapper; the app is untouched.
+_review = agents.review
+_passes: list[tuple] = []
+
+
+def _logged_review(text, record, conflict, skip=()):
+    flags = _review(text, record, conflict, skip)
+    _passes.append((record.model_copy(), flags))
+    return flags
+
+
+agents.review = _logged_review
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SAMPLES = BACKEND_ROOT / "samples" / "intakes.json"
@@ -116,9 +132,10 @@ def run(samples: list[dict], limit: int | None) -> dict:
 
     for i, sample in enumerate(samples, 1):
         print(f"[{i}/{len(samples)}] {sample['id']} ... ", end="", flush=True)
+        _passes.clear()
         t0 = time.perf_counter()
         try:
-            record, _reply = process_intake(sample["text"])
+            record = process(sample["text"])
         except LLMError as exc:
             print(f"ERROR ({exc})")
             errors.append({"id": sample["id"], "error": str(exc)})
@@ -127,6 +144,12 @@ def run(samples: list[dict], limit: int | None) -> dict:
         latencies.append(dt)
         scored = score_sample(sample, record)
         scored["latency_s"] = round(dt, 2)
+        # Score each reviewer flag on an identity field against the label: a flag
+        # on a correctly extracted field is a false alarm.
+        scored["review_passes"] = [{
+            "flags": flags,
+            "fields_correct": {f: field_match(f, sample["expected"].get(f), getattr(r, f)) for f in IDENTITY_FIELDS},
+        } for r, flags in _passes]
         results.append(scored)
 
         mt = "OK" if scored["matter_type_correct"] else "XX"
@@ -161,6 +184,19 @@ def _aggregate(results: list[dict], errors: list[dict], latencies: list[float]) 
     misses = [r for r in results if not r["matter_type_correct"]]
     misses_flagged = sum(r["confidence"] == "low" for r in misses)
 
+    passes = [p for r in results for p in r["review_passes"]]
+    first = [r["review_passes"][0] for r in results]
+    true_flags = false_flags = other_flags = 0
+    for p in passes:
+        for f in p["flags"]:
+            if f["field"] not in p["fields_correct"]:
+                other_flags += 1  # opposing_party / conflict: no label to score against
+            elif p["fields_correct"][f["field"]]:
+                false_flags += 1
+            else:
+                true_flags += 1
+    wrong_first = sum(not all(p["fields_correct"].values()) for p in first)
+
     summary = {
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "n_scored": n,
@@ -183,6 +219,16 @@ def _aggregate(results: list[dict], errors: list[dict], latencies: list[float]) 
             "avg": round(statistics.mean(latencies), 2) if latencies else None,
             "median": round(statistics.median(latencies), 2) if latencies else None,
             "max": round(max(latencies), 2) if latencies else None,
+        },
+        "reviewer": {
+            "intakes_flagged_first_pass": sum(bool(p["flags"]) for p in first),
+            "intakes_retried": sum(len(r["review_passes"]) > 1 for r in results),
+            "intakes_flagged_after_retry": sum(bool(r["review_passes"][-1]["flags"]) for r in results),
+            "first_pass_records_with_a_wrong_field": wrong_first,
+            "flags_on_wrong_fields": true_flags,
+            "flags_on_correct_fields_false_alarms": false_flags,
+            "flags_on_unlabeled_fields": other_flags,
+            "total_review_passes": len(passes),
         },
         "results": results,
         "errors": errors,
@@ -209,6 +255,7 @@ def print_summary(summary: dict) -> None:
     lat = summary["latency_seconds"]
     if lat["avg"] is not None:
         print(f"Pipeline latency / intake  : avg {lat['avg']}s, median {lat['median']}s, max {lat['max']}s")
+    print(f"Reviewer                   : {json.dumps(summary['reviewer'])}")
     if summary["n_errors"]:
         print(f"Errors                     : {summary['n_errors']} (see JSON)")
 

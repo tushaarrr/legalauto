@@ -1,4 +1,4 @@
-import type { ApproveResponse, CRMRecord, ProcessResponse, Stats } from "./types";
+import type { ApproveResponse, ChatTurn, CRMRecord, ProcessResponse, Stats } from "./types";
 
 // The FastAPI backend. Override via NEXT_PUBLIC_API_BASE_URL in .env.local if you
 // run uvicorn on a non-default port (e.g. http://localhost:8010).
@@ -36,6 +36,16 @@ export function processIntake(text: string): Promise<ProcessResponse> {
 // is called.
 export function approveIntake(record: CRMRecord): Promise<ApproveResponse> {
   return postJSON<ApproveResponse>("/approve", record);
+}
+
+// Follow-up question about the matter. The earlier turns are sent back each time;
+// the server keeps no conversation state.
+export function askQuestion(
+  record: CRMRecord,
+  history: ChatTurn[],
+  question: string,
+): Promise<{ answer: string }> {
+  return postJSON("/ask", { record, history, question });
 }
 
 // Dashboard aggregates, computed from approved records only.
