@@ -54,6 +54,22 @@ _CSV_COLUMNS = [
 
 _LIST_SEP = " | "
 
+# Intake text is untrusted, and Excel/Sheets run a cell starting with = + - @ as a
+# formula ("=HYPERLINK(...)" in a client name). Prefix those with ' so they open as
+# text (OWASP CSV injection). ' itself is escaped too, so the round trip is exact.
+_FORMULA_START = ("=", "+", "-", "@", "\t", "\r", "'")
+
+
+def _escape_cell(value):
+    return "'" + value if isinstance(value, str) and value.startswith(_FORMULA_START) else value
+
+
+def unescape_cell(value):
+    """Undo _escape_cell for code that reads the CSV back."""
+    if isinstance(value, str) and value.startswith("'") and value[1:].startswith(_FORMULA_START):
+        return value[1:]
+    return value
+
 
 class StorageError(RuntimeError):
     """Raised when the CRM write fails. Surfaced by /approve as a 502 so the
@@ -115,7 +131,7 @@ def _csv_row(record: CRMRecord, approved_at: str) -> dict:
     data["key_dates"] = _LIST_SEP.join(record.key_dates)
     data["missing_fields"] = _LIST_SEP.join(record.missing_fields)
     data.update(_conflict_columns(record))
-    return {col: data.get(col, "") for col in _CSV_COLUMNS}
+    return {col: _escape_cell(data.get(col, "")) for col in _CSV_COLUMNS}
 
 
 def _existing_intake_ids(path: Path) -> set[str]:

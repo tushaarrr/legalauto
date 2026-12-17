@@ -163,6 +163,7 @@ Open http://localhost:3000, load a synthetic sample (or paste your own), click
 ```bash
 cd backend  && python -m scripts.test_approve_rescreen   # approval gate, no network
 cd backend  && python -m scripts.test_conflict_names     # nickname / "&" name variants
+cd backend  && python -m scripts.test_csv_injection      # no spreadsheet formulas in the CRM
 cd backend  && python -m scripts.test_agents             # agents, retry, memory, no network
 cd backend  && python -m scripts.test_auth               # JWT: 401s and 403s
 cd frontend && npm run test:e2e                          # Playwright, browser to CSV

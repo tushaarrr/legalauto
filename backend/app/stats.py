@@ -20,7 +20,7 @@ from collections import Counter
 from pathlib import Path
 
 from .conflicts import load_history
-from .storage import _LIST_SEP, _csv_path
+from .storage import _LIST_SEP, _csv_path, unescape_cell
 
 
 def _split(value: str) -> list[str]:
@@ -32,7 +32,7 @@ def _read_rows() -> list[dict]:
     if not path.exists():
         return []
     with path.open(newline="", encoding="utf-8") as fh:
-        return list(csv.DictReader(fh))
+        return [{k: unescape_cell(v) for k, v in row.items()} for row in csv.DictReader(fh)]
 
 
 def compute_stats() -> dict:
