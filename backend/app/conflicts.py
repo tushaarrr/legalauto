@@ -77,6 +77,14 @@ _NICKNAMES = {
     "matt": "matthew", "dan": "daniel", "danny": "daniel",
     "ben": "benjamin", "sam": "samuel", "alex": "alexander",
     "nick": "nicholas", "greg": "gregory", "andy": "andrew",
+    "joe": "joseph", "joey": "joseph", "ed": "edward", "eddie": "edward",
+    "jen": "jennifer", "jenny": "jennifer", "charlie": "charles", "chuck": "charles",
+    "larry": "lawrence", "harry": "henry", "hank": "henry",
+    "ron": "ronald", "ronnie": "ronald", "don": "donald", "donnie": "donald",
+    "ken": "kenneth", "kenny": "kenneth", "jeff": "jeffrey", "tim": "timothy",
+    "josh": "joshua", "nate": "nathan", "ray": "raymond", "jerry": "gerald",
+    "fred": "frederick", "becky": "rebecca", "jess": "jessica", "abby": "abigail",
+    "vicky": "victoria", "debbie": "deborah", "mandy": "amanda",
 }
 
 
@@ -123,7 +131,8 @@ def is_generic_party_reference(name: str | None) -> bool:
 
 def _normalize(name: str) -> str:
     """Lowercase, strip punctuation, drop titles and corporate suffixes."""
-    text = re.sub(r"[^\w\s]", " ", (name or "").lower())
+    # "&" becomes "and" first, or "Smith & Sons" loses a token "Smith and Sons" keeps.
+    text = re.sub(r"[^\w\s]", " ", (name or "").lower().replace("&", " and "))
     tokens = [t for t in text.split() if t and t not in _TITLES and t not in _SUFFIXES]
     return " ".join(tokens)
 

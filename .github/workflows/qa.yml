@@ -22,6 +22,7 @@ jobs:
       - run: python -m scripts.test_auth
       - run: python -m scripts.test_contract_regressions
       - run: python -m scripts.test_sql_integrity
+      - run: python -m scripts.test_conflict_names
       - run: python -m scripts.eval_conflicts   # deterministic, no LLM
       - run: python -m scripts.eval_reviewer    # deterministic, no LLM
 
