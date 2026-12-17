@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import csv
 import os
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -141,7 +142,18 @@ def _existing_intake_ids(path: Path) -> set[str]:
         return {row.get("intake_id", "") for row in csv.DictReader(fh)}
 
 
+# FastAPI runs sync routes on a thread pool, so two Approve clicks can both pass
+# the duplicate check before either appends. Check and append under one lock.
+# ponytail: per-process lock; with several uvicorn workers, use a file lock (fcntl.flock).
+_CSV_LOCK = threading.Lock()
+
+
 def _save_csv(record: CRMRecord, approved_at: str) -> SaveResult:
+    with _CSV_LOCK:
+        return _save_csv_locked(record, approved_at)
+
+
+def _save_csv_locked(record: CRMRecord, approved_at: str) -> SaveResult:
     path = _csv_path()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
