@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import os
 
-from openai import OpenAI
+from openai import APIError, OpenAI
 
 from . import config  # noqa: F401  — imported for its side effect: loads .env
 from .conflicts import is_generic_party_reference
@@ -53,8 +53,18 @@ class LLMError(RuntimeError):
 def _get_client() -> OpenAI:
     global _client
     if _client is None:
-        _client = OpenAI()
+        # The SDK default is a 10-minute timeout; a reviewer is waiting on this.
+        _client = OpenAI(timeout=60.0)
     return _client
+
+
+def _chat(**kwargs):
+    """One chat completion. An outage, rate limit or bad key becomes an LLMError,
+    so the API answers 502 as its contract says, not a bare 500."""
+    try:
+        return _get_client().chat.completions.create(**kwargs)
+    except APIError as exc:
+        raise LLMError(f"The LLM provider call failed: {exc}") from exc
 
 
 def _parse_and_validate(raw: str) -> ExtractedRecord:
@@ -75,7 +85,7 @@ def _parse_and_validate(raw: str) -> ExtractedRecord:
 
 
 def _extract_once(text: str, system_prompt: str) -> ExtractedRecord:
-    response = _get_client().chat.completions.create(
+    response = _chat(
         model=MODEL,
         max_completion_tokens=2000,
         messages=[
@@ -146,7 +156,7 @@ def _reconcile_missing_fields(record: ExtractedRecord) -> ExtractedRecord:
 
 def draft_reply(record: ExtractedRecord) -> str:
     """Draft the logistics-only confirmation reply under the no-advice guardrail."""
-    response = _get_client().chat.completions.create(
+    response = _chat(
         model=MODEL,
         max_completion_tokens=800,
         messages=[
@@ -171,7 +181,7 @@ def answer_question(record: dict, memory: list[dict], history: list[dict], quest
         f"CURRENT INTAKE RECORD:\n{json.dumps(record, indent=1)}\n\n"
         f"EARLIER APPROVED MATTERS FOR THIS CLIENT:\n{json.dumps(memory, indent=1) if memory else '(none)'}"
     )
-    response = _get_client().chat.completions.create(
+    response = _chat(
         model=MODEL,
         max_completion_tokens=500,
         messages=[

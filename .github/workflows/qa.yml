@@ -25,6 +25,7 @@ jobs:
       - run: python -m scripts.test_conflict_names
       - run: python -m scripts.test_csv_injection
       - run: python -m scripts.test_concurrent_approve
+      - run: python -m scripts.test_llm_outage
       - run: python -m scripts.eval_conflicts   # deterministic, no LLM
       - run: python -m scripts.eval_reviewer    # deterministic, no LLM
 
