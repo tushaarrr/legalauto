@@ -32,6 +32,10 @@ def _secret() -> str:
     if not secret:
         # Fail closed and say why, rather than a 401 that looks like a bad token.
         raise HTTPException(status_code=500, detail="JWT_SECRET is not configured on the server.")
+    if len(secret.encode()) < 32:
+        # A short HS256 key can be brute-forced offline from any one token, after
+        # which anyone can mint an approver token. RFC 7518 3.2 asks for 256 bits.
+        raise HTTPException(status_code=500, detail="JWT_SECRET is shorter than 32 bytes.")
     return secret
 
 

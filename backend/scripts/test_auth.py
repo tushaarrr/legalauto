@@ -59,6 +59,9 @@ def main() -> None:
     # Fail closed: with no secret configured, nothing gets through.
     del os.environ["JWT_SECRET"]
     assert call("post", "/conflicts/check", NAMES, intake).status_code == 500
+    # A guessable secret is refused too, even for a token it signed itself.
+    os.environ["JWT_SECRET"] = "secret"
+    assert call("post", "/conflicts/check", NAMES, mint("u", "intake", secret="secret")).status_code == 500
     os.environ["JWT_SECRET"] = "test-secret-at-least-32-bytes-long!!"
     print(f"ok — {len(PROTECTED)} protected routes x 6 bad tokens -> 401; wrong role -> 403")
 
